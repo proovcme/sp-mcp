@@ -115,7 +115,10 @@ class Store:
             raise NormsError("SOURCE_CHANGED", "Expected SHA-256 does not match selected snapshot")
         payload = json.loads(row["payload"])
         extraction = {k: v for k, v in payload.items() if k not in {"snapshot_id", "provenance"}}
-        if sha(dump(extraction).encode()) != payload["provenance"]["extraction_sha256"]:
+        extraction_digest = payload.get("provenance", {}).get("extraction_sha256")
+        if not extraction_digest:
+            raise NormsError("LEGACY_EXTRACTION", "This saved document needs to be reopened from its source")
+        if sha(dump(extraction).encode()) != extraction_digest:
             raise NormsError("INTEGRITY_ERROR", "Saved extraction payload was modified")
         payload["provenance"]["checked_at"] = checked
         return payload
@@ -124,7 +127,8 @@ class Store:
         with self.db() as db:
             row = db.execute(
                 """SELECT s.id FROM snapshots s JOIN observations o ON s.id=o.snapshot_id
-                WHERE s.url=? ORDER BY o.checked_at DESC LIMIT 1""",
+                WHERE s.url=? AND coalesce(json_extract(s.payload,'$.provenance.extraction_sha256'),'')<>''
+                ORDER BY o.checked_at DESC LIMIT 1""",
                 (url,),
             ).fetchone()
         return self.get(row[0]) if row else None

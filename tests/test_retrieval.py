@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import pytest
 from conftest import fetched
 
+from sp_mcp.errors import NormsError
 from sp_mcp.linguistics import concepts, match_span, stems
 from sp_mcp.parsers import parse_document
 from sp_mcp.service import Service
@@ -18,6 +19,24 @@ def test_russian_wordforms_and_concept_groups_are_deterministic():
         )
         > 2
     )
+
+
+def test_legacy_extraction_does_not_break_search(config):
+    service = Service(config)
+    raw = fetched("""<title>СП 900.100.2099. Учебный документ</title>
+        <div>1.2 Синтетический документ с устаревшим снимком.</div>""")
+    saved = service.store.save(raw, parse_document(raw))
+    with service.store.db() as db:
+        db.execute(
+            """UPDATE snapshots SET payload=json_remove(payload,'$.provenance.extraction_sha256')
+            WHERE id=?""",
+            (saved["snapshot_id"],),
+        )
+    assert service.store.latest(raw["url"]) is None
+    with pytest.raises(NormsError) as error:
+        service.store.get(saved["snapshot_id"])
+    assert error.value.code == "LEGACY_EXTRACTION"
+    assert service.search("СП 900.100.2099", online=False)["text_hits"] == []
 
 
 @pytest.mark.parametrize("mode", ["lexical", "concept"])
